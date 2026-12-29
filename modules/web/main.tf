@@ -1,6 +1,13 @@
 variable "name" { type = string }
 variable "vpc_id" { type = string }
 variable "public_subnets" { type = list(string) }
+variable "instance_type" { type = string }
+variable "min_size" { type = number }
+variable "max_size" { type = number }
+
+data "aws_ssm_parameter" "ami" {
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+}
 
 resource "aws_security_group" "load_balancer" {
   name_prefix = "${var.name}-lb-"
@@ -63,6 +70,60 @@ resource "aws_lb_listener" "http" {
   default_action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.this.arn
+  }
+}
+
+# Lets you open a shell through AWS Session Manager, so there is no SSH port or key to protect.
+resource "aws_iam_role" "server" {
+  name_prefix = "${var.name}-"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action    = "sts:AssumeRole"
+      Effect    = "Allow"
+      Principal = { Service = "ec2.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "session_manager" {
+  role       = aws_iam_role.server.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_instance_profile" "server" {
+  name_prefix = "${var.name}-"
+  role        = aws_iam_role.server.name
+}
+
+resource "aws_launch_template" "server" {
+  name_prefix            = "${var.name}-"
+  image_id               = data.aws_ssm_parameter.ami.value
+  instance_type          = var.instance_type
+  vpc_security_group_ids = [aws_security_group.server.id]
+  user_data              = filebase64("${path.module}/start.sh")
+  iam_instance_profile {
+    name = aws_iam_instance_profile.server.name
+  }
+  metadata_options {
+    http_tokens = "required" # IMDSv2 only
+  }
+}
+
+resource "aws_autoscaling_group" "this" {
+  name_prefix         = "${var.name}-"
+  min_size            = var.min_size
+  max_size            = var.max_size
+  vpc_zone_identifier = var.public_subnets
+  target_group_arns   = [aws_lb_target_group.this.arn]
+  health_check_type   = "ELB" # replace a server whose site is down, not only one that is off
+  launch_template {
+    id      = aws_launch_template.server.id
+    version = aws_launch_template.server.latest_version
+  }
+  # A new launch template replaces servers a few at a time.
+  instance_refresh {
+    strategy = "Rolling"
   }
 }
 
