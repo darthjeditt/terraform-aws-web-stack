@@ -127,5 +127,17 @@ resource "aws_autoscaling_group" "this" {
   }
 }
 
+resource "aws_autoscaling_policy" "cpu" {
+  name                   = "${var.name}-cpu"
+  autoscaling_group_name = aws_autoscaling_group.this.name
+  policy_type            = "TargetTrackingScaling"
+  target_tracking_configuration {
+    target_value = 60
+    predefined_metric_specification {
+      predefined_metric_type = "ASGAverageCPUUtilization"
+    }
+  }
+}
+
 output "dns_name" { value = aws_lb.this.dns_name }
 output "server_sg" { value = aws_security_group.server.id }
