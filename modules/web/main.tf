@@ -1,5 +1,6 @@
 variable "name" { type = string }
 variable "vpc_id" { type = string }
+variable "public_subnets" { type = list(string) }
 
 resource "aws_security_group" "load_balancer" {
   name_prefix = "${var.name}-lb-"
@@ -39,4 +40,31 @@ resource "aws_security_group" "server" {
   }
 }
 
+resource "aws_lb" "this" {
+  name            = var.name
+  subnets         = var.public_subnets
+  security_groups = [aws_security_group.load_balancer.id]
+}
+
+resource "aws_lb_target_group" "this" {
+  name     = var.name
+  port     = 80
+  protocol = "HTTP"
+  vpc_id   = var.vpc_id
+  health_check {
+    path = "/"
+  }
+}
+
+resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.this.arn
+  port              = 80
+  protocol          = "HTTP"
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.this.arn
+  }
+}
+
+output "dns_name" { value = aws_lb.this.dns_name }
 output "server_sg" { value = aws_security_group.server.id }
